@@ -20,6 +20,7 @@ import { Property } from '../model/relation/Property'
 import { ClassConstructor } from '../util/ClassConstructor'
 import { PropertyConverter } from '../model/relation/converter/ConvertParameter'
 import { EmbeddedNode } from '../decoration/EmbeddedNode'
+import { integerColumnAsBigInt, isIntegerBigIntConvertor } from '../decoration/Column'
 
 /**
  * sql 构建工具
@@ -174,7 +175,7 @@ export namespace SqlCompiler {
     const row = resultSet.getRow()
 
     properties?.forEach((property, index) => {
-      const dbPropertyValue: Object = row[property.columnName] as object
+      const dbPropertyValue: Object = readColumnDbValue(resultSet, row, property)
 
       // embedded注解修饰处理
       if (property.isEmbedded()) {
@@ -187,6 +188,22 @@ export namespace SqlCompiler {
       }
     })
     return entity;
+  }
+
+  /**
+   * INTEGER + BigIntStrConvertor: getRow() is JS number and loses precision.
+   * Read via getString and keep as bigint through the convertor.
+   */
+  function readColumnDbValue(resultSet: relationalStore.ResultSet, row: relationalStore.ValuesBucket,
+    property: Property): Object {
+    const converter = property.convertParam?.getConverter()
+    if (isIntegerBigIntConvertor(property.type, converter)) {
+      const columnIndex = resultSet.getColumnIndex(property.columnName)
+      if (columnIndex >= 0 && !resultSet.isColumnNull(columnIndex)) {
+        return integerColumnAsBigInt(resultSet.getString(columnIndex))
+      }
+    }
+    return row[property.columnName] as object
   }
 
   /**

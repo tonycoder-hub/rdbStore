@@ -15,6 +15,21 @@
  */
 
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
+import {
+  BigIntStrConvertor,
+  integerColumnAsBigInt,
+  isIntegerBigIntConvertor
+} from '../main/ets/decoration/Column';
+import { ColumnType } from '../main/ets/decoration/ColumnType';
+
+const UNSAFE_INTEGER = '112233445566778899';
+const UNSAFE_INTEGER_AS_NUMBER = '112233445566778900';
+
+function mapIntegerBigIntStrQueryValue(rawFromGetString: string): string {
+  const convertor = new BigIntStrConvertor();
+  const dbValue = integerColumnAsBigInt(rawFromGetString);
+  return convertor.convertToEntityProperty(dbValue);
+}
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -44,6 +59,28 @@ export default function localUnitTest() {
       // Defines a variety of assertion methods, which are used to declare expected boolean conditions.
       expect(a).assertContain(b);
       expect(a).assertEqual(a);
+    });
+
+    it('BigIntStrConvertor_integer_112233445566778899_roundTrip', 0, () => {
+      const convertor = new BigIntStrConvertor();
+
+      // JS number is the broken query path (getRow() / Number())
+      expect(Number(UNSAFE_INTEGER).toString()).assertEqual(UNSAFE_INTEGER_AS_NUMBER);
+
+      // INTEGER + BigIntStrConvertor is the precision-preserving mapping
+      expect(isIntegerBigIntConvertor(ColumnType.INTEGER, BigIntStrConvertor)).assertTrue();
+      expect(isIntegerBigIntConvertor(ColumnType.TEXT, BigIntStrConvertor)).assertFalse();
+      expect(isIntegerBigIntConvertor(ColumnType.INTEGER, undefined)).assertFalse();
+
+      // Query path: ResultSet.getString → bigint → entity string
+      const queried = mapIntegerBigIntStrQueryValue(UNSAFE_INTEGER);
+      expect(queried).assertEqual(UNSAFE_INTEGER);
+      expect(integerColumnAsBigInt(UNSAFE_INTEGER).toString()).assertEqual(UNSAFE_INTEGER);
+
+      // Convertor write / read without going through Number
+      const dbValue = convertor.convertToDatabaseValue(UNSAFE_INTEGER);
+      expect(dbValue.toString()).assertEqual(UNSAFE_INTEGER);
+      expect(convertor.convertToEntityProperty(dbValue)).assertEqual(UNSAFE_INTEGER);
     });
   });
 }
