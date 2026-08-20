@@ -16,9 +16,13 @@
 
 
 import relationalStore from '@ohos.data.relationalStore';
+import { TableInfo } from '../decoration/Entity';
+import { Weave } from '../decoration/Weave';
 import { RdbError } from '../error/RdbError';
 import { EventConstants } from '../EventConstant';
+import { DbStructInfo } from '../model/relation/DbStructInfo';
 import { Rdb } from '../Rdb';
+import { RdbConst } from '../RdbConst';
 import { DiffUtil } from './auto/DiffUtil';
 import { IOpenDelegate } from './IOpenDelegate';
 import { Migration } from './migration/Migration';
@@ -109,6 +113,9 @@ export class RdbOpenHelper {
       }
     }
 
+    // 版本已对齐时不会走 create/upgrade，但偶现 db 文件已创建、表未创建
+    await this.ensureMissingTablesCreated(rdbStore)
+
     // 初始化 db 参数
     await this.database.extension.tuneDbParamOptPlugin?.initTuneParams()
 
@@ -139,6 +146,63 @@ export class RdbOpenHelper {
     const success = await this.openDelegate.onCreate(db, database)
     await database.extension.openListener?.onCreate(db, database)
     return success
+  }
+
+  /**
+   * 打开已有数据库时补建缺失表，不依赖版本号变化
+   */
+  private async ensureMissingTablesCreated(rdbStore: relationalStore.RdbStore): Promise<void> {
+    if (!await this.hasMissingTables(rdbStore)) {
+      return
+    }
+    this.database.extension.log?.i(EventConstants.INIT_SCENE,
+      `ensureMissingTablesCreated: ${this.database.config.dbName}`)
+    this.ensureDbStructGenerated()
+    await this.onCreate(rdbStore, this.database)
+  }
+
+  /**
+   * 补建表需要装饰器解析出的表结构
+   */
+  private ensureDbStructGenerated(): void {
+    const dbName = this.database.config.dbName
+    if (DbStructInfo.getInstance().getDbStructInfoReady(dbName)) {
+      return
+    }
+    this.database.config.entities.forEach(item => {
+      DbStructInfo.getInstance().addEntity(dbName, item)
+      Weave.generateTableInfo(item)
+    })
+  }
+
+  /**
+   * 配置的 Entity 表是否有未落地到 sqlite_master 的
+   */
+  private async hasMissingTables(rdbStore: relationalStore.RdbStore): Promise<boolean> {
+    const entities = this.database.config.entities
+    if (!entities || entities.length == 0) {
+      return false
+    }
+
+    const existing = new Set<string>()
+    const result =
+      await rdbStore.querySql('SELECT name FROM sqlite_master WHERE type = "table" AND name NOT LIKE "sqlite_%" AND name NOT LIKE "naturalbase_rdb_%" ')
+    if (result) {
+      while (result.goToNextRow()) {
+        const tableName = result.getRow()['name']?.toString()
+        if (tableName) {
+          existing.add(tableName)
+        }
+      }
+    }
+
+    for (const entity of entities) {
+      const tableInfo = entity[RdbConst.TABLE] as TableInfo
+      if (tableInfo?.tableName && !existing.has(tableInfo.tableName)) {
+        return true
+      }
+    }
+    return false
   }
 
   /**
