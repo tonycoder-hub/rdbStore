@@ -71,9 +71,16 @@ export interface ColumnInfo {
 
 /**
  * model string, 存储按 integer 存储
+ *
+ * INTEGER ResultSet.getRow() returns JS number and loses digits past MAX_SAFE_INTEGER.
+ * Query mapping must feed this convertor a string/bigint (from ResultSet.getString), not Number.
  */
 export class BigIntStrConvertor extends PropertyConverter<string, bigint> {
   convertToEntityProperty(databaseValue: bigint): string {
+    if (databaseValue === undefined || databaseValue === null) {
+      return ''
+    }
+    // string (getString) or bigint; never Number() which rounds 112233445566778899
     return databaseValue.toString();
   }
 
@@ -119,4 +126,25 @@ export class BigIntConvertor extends PropertyConverter<bigint, bigint> {
   convertToDatabaseValue(entityProperty: bigint): bigint {
     return entityProperty
   }
+}
+
+/**
+ * INTEGER columns that persist as bigint must not be read via JS number.
+ */
+export function isIntegerBigIntConvertor(columnType: ColumnType,
+  converter?: ClassConstructor<PropertyConverter<Object, Object>>): boolean {
+  if (columnType !== ColumnType.INTEGER || !converter) {
+    return false
+  }
+  return converter === BigIntStrConvertor || converter === BigIntConvertor
+}
+
+/**
+ * Keep INTEGER digits intact: parse ResultSet.getString / bigint, not Number().
+ */
+export function integerColumnAsBigInt(raw: string | bigint): bigint {
+  if (typeof raw === 'bigint') {
+    return raw
+  }
+  return BigInt(raw)
 }
